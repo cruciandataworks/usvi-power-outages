@@ -146,3 +146,6 @@
 .sched-file .links a:hover{background:#E3F0F0}
 @media (max-width:820px){.wapa-grid{grid-template-columns:1fr}}
 #tGaps td:last-child{white-space:normal;overflow-wrap:anywhere;min-width:220px}
+.sched-file.off{background:#E8F3EC;border-color:#BFDCC9}
+.sched-file.off .v{color:#22603D}
+.sched-file .nw{white-space:nowrap}

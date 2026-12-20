@@ -39,9 +39,11 @@
   /* ---------- Alerts ---------- */
   const alertCard = (a) => `<div class="alert ${a.severity}"><span class="sev">${a.severity === 'high' ? 'Alert' : a.severity === 'medium' ? 'Watch' : 'Notice'}</span>
     <div><b>${esc(a.title)}</b><p>${esc(a.message)}</p></div></div>`;
+  const RW = (S.wapa || {}).rotation;
+  const rotNote = RW && RW.state === 'suspended' ? ` Meanwhile, WAPA reported on ${day(RW.date)} that rotating outages${RW.district ? ` on ${DIST[RW.district]}` : ''} are suspended.` : '';
   const shownAlerts = stale ? S.alerts.filter((x) => x.alert_key !== 'stale:wapa_feed') : S.alerts;
   const offlineBanner = stale ? `<div class="alert high offline"><span class="sev">Map offline</span><div><b>WAPA's outage map has been frozen since ${when(frozenAst, true)} AST, <span id="offFor">${offlineFor()}</span> ago</b>
-    <p>The figures marked "last known" below are what the map showed when it stopped, not current conditions. WAPA has said the map is offline while it works with its software provider. Until it returns, see <a href="#wapaLatest">Latest from WAPA</a> for the utility's own updates. This page resumes live figures automatically once the map updates again.</p></div></div>` : '';
+    <p>The figures marked "last known" below are what the map showed when it stopped, not current conditions. WAPA has said the map is offline while it works with its software provider. Until it returns, see <a href="#wapaLatest">Latest from WAPA</a> for the utility's own updates. This page resumes live figures automatically once the map updates again.${rotNote}</p></div></div>` : '';
   document.getElementById('alerts').innerHTML = offlineBanner + (shownAlerts.length ? shownAlerts.map(alertCard).join('')
     : stale ? '' : `<div class="alert"><span class="sev">All clear</span><div><b>No major outage and the collector is healthy</b><p>Fewer than 25% of customers are out in each district, WAPA's map is updating and the latest polls succeeded.</p></div></div>`);
   if (stale) setInterval(() => { const e = document.getElementById('offFor'); if (e) e.textContent = offlineFor(); const e2 = document.getElementById('offFor2'); if (e2) e2.textContent = offlineFor(); }, 60e3);
@@ -73,9 +75,17 @@
       <p>WAPA's newest press releases and its newest rotation schedule, checked every 15 minutes${W.news_checked_utc ? ` (last ${when(toAst(new Date(W.news_checked_utc + 'Z')))} AST)` : ''}</p></header>
       <div class="wapa-grid"><ol class="news">${(W.news || []).map((n, i) => `<li${i >= 3 ? ' class="minor"' : ''}><span class="nd">${dshort(n.date)}</span><div>
         <a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a>${n.subhead ? `<p class="sh">${esc(n.subhead)}</p>` : ''}${n.excerpt ? `<p>${esc(n.excerpt)}</p>` : ''}</div></li>`).join('')}</ol>
-      ${sc ? `<aside class="sched-file"><p class="l">Rotation schedule</p><p class="v">${sc.districts === 'STX' ? 'St. Croix' : 'St. Thomas–St. John'}</p>
-        <p>WAPA last changed its schedule file ${when(toAst(new Date(sc.first_seen_utc + 'Z')))} AST; this pipeline still found the same file at ${when(toAst(new Date(sc.last_seen_utc + 'Z')))} AST. WAPA replaces the file at the same address whenever it changes, so a newer press release can supersede it.</p>
-        <p class="links"><a href="${esc(sc.wapa_url)}" target="_blank" rel="noopener">Current file on WAPA's site</a><a href="${esc(sc.copy_url)}" target="_blank" rel="noopener">Our saved copy</a></p></aside>` : ''}</div>
+      ${sc ? (() => {
+        const rot = W.rotation, place = (d) => d === 'STX' ? 'St. Croix' : 'St. Thomas–St. John';
+        const posted = when(toAst(new Date(sc.first_seen_utc + 'Z')));
+        // a newer release saying rotations are suspended outranks the schedule file WAPA leaves posted
+        const off = rot && rot.state === 'suspended' && (!rot.district || rot.district === sc.districts) && rot.date >= toAst(new Date(sc.first_seen_utc + 'Z')).slice(0, 10);
+        return off ? `<aside class="sched-file off"><p class="l">Rotating outages</p><p class="v">Suspended on <span class="nw">${place(rot.district || sc.districts)}</span></p>
+          <p>WAPA said on ${dshort(rot.date)} that added generation lets it suspend rotations. The schedule file still on its site was posted ${posted} AST and is no longer in effect.</p>
+          <p class="links"><a href="${esc(rot.url)}" target="_blank" rel="noopener">WAPA's ${dshort(rot.date)} release</a><a href="${esc(sc.copy_url)}" target="_blank" rel="noopener">Last posted schedule</a></p></aside>`
+        : `<aside class="sched-file"><p class="l">Rotation schedule</p><p class="v">${place(sc.districts)}</p>
+          <p>WAPA last changed its schedule file ${posted} AST; this pipeline still found the same file at ${when(toAst(new Date(sc.last_seen_utc + 'Z')))} AST. WAPA replaces the file at the same address whenever it changes, so a newer press release can supersede it.</p>
+          <p class="links"><a href="${esc(sc.wapa_url)}" target="_blank" rel="noopener">Current file on WAPA's site</a><a href="${esc(sc.copy_url)}" target="_blank" rel="noopener">Our saved copy</a></p></aside>`; })() : ''}</div>
       <p class="fine-inline">Headlines and opening lines are WAPA's own words from its <a class="src" href="${esc(W.news_source || 'https://www.viwapa.vi/news-information/press-releases')}" target="_blank" rel="noopener">press releases</a>; follow a headline for the full release. For alerts by text, sign up at <a class="src" href="https://www.viwapa.vi/" target="_blank" rel="noopener">viwapa.vi</a>.</p>`;
     box.hidden = false;
   }

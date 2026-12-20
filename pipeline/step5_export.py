@@ -168,7 +168,7 @@ def wapa_latest():
             repo = os.environ.get("GITHUB_REPOSITORY", "cruciandataworks/usvi-power-outages")
             sched = dict(first_seen_utc=str(first)[:16], last_seen_utc=str(last)[:16], districts=dist or None,
                          wapa_url=url, copy_url=f"https://github.com/{repo}/releases/download/schedules-{str(first)[:7]}/{saved}")
-    return dict(news=news.get("releases", []), news_checked_utc=news.get("checked_utc"),
+    return dict(news=news.get("releases", []), rotation=news.get("rotation"), news_checked_utc=news.get("checked_utc"),
                 news_source=news.get("source"), schedule=sched)
 
 
