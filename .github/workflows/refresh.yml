@@ -130,12 +130,14 @@ jobs:
           STALE_UPLOAD_HOURS: ${{ vars.STALE_UPLOAD_HOURS || '3' }}
         run: |
           python - <<'PY'
-          import hashlib, json, os, random, urllib.request
+          import hashlib, json, os, random, subprocess
           from datetime import datetime, timezone
           site = os.environ["SITE_URL"]; hours = float(os.environ["STALE_UPLOAD_HOURS"])
           def fetch(path):
-              req = urllib.request.Request(f"{site}{path}?x={random.randint(0, 10**9)}", headers={"User-Agent": "cdw-refresh"})
-              return urllib.request.urlopen(req, timeout=30).read()
+              # IPv4 only (runners have no IPv6 route), with retries for brief network errors
+              return subprocess.run(["curl", "-4sSf", "--retry", "3", "--retry-all-errors", "--max-time", "30",
+                                     "-A", "cdw-refresh", f"{site}{path}?x={random.randint(0, 10**9)}"],
+                                    capture_output=True, check=True).stdout
           local = json.load(open("dashboard/data/summary.json"))
           stale = any(c.get("is_stale") for c in local.get("current", []))
           go, why = True, "WAPA's map is updating"
