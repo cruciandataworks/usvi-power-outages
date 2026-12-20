@@ -144,7 +144,12 @@ jobs:
                   live = json.loads(fetch("data/summary.json"))
                   age = (datetime.now(timezone.utc) - datetime.fromisoformat(live["meta"]["built_utc"]).replace(tzinfo=timezone.utc)).total_seconds() / 3600
                   same_page = hashlib.sha256(fetch("index.html")).hexdigest() == hashlib.sha256(open("dashboard/index.html", "rb").read()).hexdigest()
-                  same_wapa = live.get("wapa") == local.get("wapa")
+                  # compare what WAPA published, not when we last checked it
+                  def published(d):
+                      w = d.get("wapa") or {}
+                      return ([(n.get("date"), n.get("title")) for n in w.get("news", [])],
+                              (w.get("schedule") or {}).get("copy_url"))
+                  same_wapa = published(live) == published(local)
                   if not same_page: why = "the page code changed"
                   elif not same_wapa: why = "WAPA posted a new release or schedule"
                   elif age >= hours: why = f"the live copy is {age:.1f} h old"
