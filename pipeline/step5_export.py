@@ -4,6 +4,7 @@ The dashboard is a static web page with no database behind it. This step reads t
 finished marts and writes everything the page needs into dashboard/data/summary.json.
 """
 import json
+import os
 import math
 from datetime import date, datetime
 from pathlib import Path
@@ -140,12 +141,35 @@ def main():
         from staging.stg_schedule_versions""")
     feeders = dict(share=feeder_share, scorecard=scorecard, daily=fdaily, places=places,
                    schedule=schedule, schedule_meta=schedule_meta)
-    data = dict(meta=meta, current=current, on_map=on_map, recent=recent, hourly=hourly, daily=daily,
+    data = dict(wapa=wapa_latest(), meta=meta, current=current, on_map=on_map, recent=recent, hourly=hourly, daily=daily,
                 monthly=monthly, events=events, totals=totals, areas=areas, causes=causes, gaps=gaps,
                 alerts=alerts, health=health, checks=checks, feeders=feeders)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, separators=(",", ":"), default=str))
     print(f"  wrote {OUT.relative_to(ROOT)} ({OUT.stat().st_size / 1024:.0f} KB)")
+
+
+def wapa_latest():
+    """What WAPA itself has published lately, for the "Latest from WAPA" panel: the press
+    releases saved by step 2c and the newest rotation-schedule PDF saved by step 2b (with a
+    link to our copy on the monthly GitHub release). Useful above all when WAPA's map is down."""
+    lake = Path(os.environ.get("LAKE_DIR", ROOT / "lake"))
+    f = lake / "_state" / "wapa_news.json"
+    news = json.loads(f.read_text()) if f.exists() else {}
+    sched = None
+    v = lake / "live" / "schedules" / "versions" / "data.parquet"
+    if v.exists():
+        got = duckdb.connect().execute(f"""select first_seen_utc, last_seen_utc, districts, original_saved_as, url
+                           from read_parquet('{v}') where original_saved_as is not null
+                           order by first_seen_utc desc limit 1""").fetchall()
+        r = got[0] if got else None
+        if r:
+            first, last, dist, saved, url = r
+            repo = os.environ.get("GITHUB_REPOSITORY", "cruciandataworks/usvi-power-outages")
+            sched = dict(first_seen_utc=str(first)[:16], last_seen_utc=str(last)[:16], districts=dist or None,
+                         wapa_url=url, copy_url=f"https://github.com/{repo}/releases/download/schedules-{str(first)[:7]}/{saved}")
+    return dict(news=news.get("releases", []), news_checked_utc=news.get("checked_utc"),
+                news_source=news.get("source"), schedule=sched)
 
 
 def stamp_assets():

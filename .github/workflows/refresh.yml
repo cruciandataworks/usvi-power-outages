@@ -118,9 +118,46 @@ jobs:
       # Hostinger's FTP server sometimes doesn't answer the first connection ("Timeout
       # (control socket)"), so a failed upload is retried once after a short pause. Only a
       # failed retry fails the run and opens the "refresh failed" issue.
+      # While WAPA's map is frozen, nothing meaningful changes between runs, but every upload
+      # still opens an FTP session, and Hostinger's FTP server times out on about one run in
+      # five. So when the map is stale, upload only if the page code changed or the live copy
+      # is more than 3 hours old. The page counts the "offline for" time itself, so it stays
+      # correct between uploads. Normal (fresh) runs always upload.
+      - name: Decide whether to upload
+        id: gate
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://cruciandataworks.com/projects/power-outages/' }}
+          STALE_UPLOAD_HOURS: ${{ vars.STALE_UPLOAD_HOURS || '3' }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, random, urllib.request
+          from datetime import datetime, timezone
+          site = os.environ["SITE_URL"]; hours = float(os.environ["STALE_UPLOAD_HOURS"])
+          def fetch(path):
+              req = urllib.request.Request(f"{site}{path}?x={random.randint(0, 10**9)}", headers={"User-Agent": "cdw-refresh"})
+              return urllib.request.urlopen(req, timeout=30).read()
+          local = json.load(open("dashboard/data/summary.json"))
+          stale = any(c.get("is_stale") for c in local.get("current", []))
+          go, why = True, "WAPA's map is updating"
+          if stale:
+              try:
+                  live = json.loads(fetch("data/summary.json"))
+                  age = (datetime.now(timezone.utc) - datetime.fromisoformat(live["meta"]["built_utc"]).replace(tzinfo=timezone.utc)).total_seconds() / 3600
+                  same_page = hashlib.sha256(fetch("index.html")).hexdigest() == hashlib.sha256(open("dashboard/index.html", "rb").read()).hexdigest()
+                  same_wapa = live.get("wapa") == local.get("wapa")
+                  if not same_page: why = "the page code changed"
+                  elif not same_wapa: why = "WAPA posted a new release or schedule"
+                  elif age >= hours: why = f"the live copy is {age:.1f} h old"
+                  else: go, why = False, f"WAPA's map is stale and the live copy is only {age:.1f} h old"
+              except Exception as e:
+                  why = f"could not check the live copy ({e})"
+          print(("Uploading: " if go else "Skipping the upload: ") + why)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f: f.write(f"go={'true' if go else 'false'}\n")
+          PY
+
       - name: Upload dashboard to Hostinger
         id: upload
-        if: ${{ env.FTP_SERVER != '' }}
+        if: ${{ env.FTP_SERVER != '' && steps.gate.outputs.go != 'false' }}
         continue-on-error: true
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:

@@ -23,27 +23,62 @@
   const cur = Object.fromEntries(S.current.map((c) => [c.district, c]));
   const m = S.meta;
 
-  document.getElementById('updated').textContent = `Latest check of WAPA's map ${when(m.latest_poll_ast, true)} AST · polled every 5 minutes, refreshed every 15`;
+  // WAPA's map can stop updating for days (it froze on Dec 10, 2026). Then every "now"
+  // figure is really the last thing the map showed, so the page says so plainly.
+  const any = S.current[0] || {};
+  const stale = !!any.is_stale && !!any.wapa_update_utc;
+  const frozenUtc = stale ? new Date(any.wapa_update_utc + 'Z') : null;
+  const toAst = (d) => new Date(d.getTime() - 4 * 3600e3).toISOString().slice(0, 16); // AST is UTC-4 all year
+  const frozenAst = stale ? toAst(frozenUtc) : null;
+  const offlineFor = () => { const h = (Date.now() - frozenUtc.getTime()) / 3600e3; return h < 48 ? `${nf(h, 0)} hours` : `${nf(h / 24, h < 240 ? 1 : 0)} days`; };
+  document.getElementById('updated').textContent = stale
+    ? `WAPA's outage map has not updated since ${when(frozenAst, true)} AST · this page still checks it every 5 minutes (latest check ${when(m.latest_poll_ast)} AST)`
+    : `Latest check of WAPA's map ${when(m.latest_poll_ast, true)} AST · polled every 5 minutes, refreshed every 15`;
   document.getElementById('built').textContent = `${nf(m.polls)} map snapshots and ${nf(m.records)} outages, ${when(m.archive_start_ast, true)} to ${when(m.latest_poll_ast, true)} AST.`;
 
   /* ---------- Alerts ---------- */
   const alertCard = (a) => `<div class="alert ${a.severity}"><span class="sev">${a.severity === 'high' ? 'Alert' : a.severity === 'medium' ? 'Watch' : 'Notice'}</span>
     <div><b>${esc(a.title)}</b><p>${esc(a.message)}</p></div></div>`;
-  document.getElementById('alerts').innerHTML = S.alerts.length ? S.alerts.map(alertCard).join('')
-    : `<div class="alert"><span class="sev">All clear</span><div><b>No major outage and the collector is healthy</b><p>Fewer than 25% of customers are out in each district, WAPA's map is updating and the latest polls succeeded.</p></div></div>`;
+  const shownAlerts = stale ? S.alerts.filter((x) => x.alert_key !== 'stale:wapa_feed') : S.alerts;
+  const offlineBanner = stale ? `<div class="alert high offline"><span class="sev">Map offline</span><div><b>WAPA's outage map has been frozen since ${when(frozenAst, true)} AST, <span id="offFor">${offlineFor()}</span> ago</b>
+    <p>The figures marked "last known" below are what the map showed when it stopped, not current conditions. WAPA has said the map is offline while it works with its software provider. Until it returns, see <a href="#wapaLatest">Latest from WAPA</a> for the utility's own updates. This page resumes live figures automatically once the map updates again.</p></div></div>` : '';
+  document.getElementById('alerts').innerHTML = offlineBanner + (shownAlerts.length ? shownAlerts.map(alertCard).join('')
+    : stale ? '' : `<div class="alert"><span class="sev">All clear</span><div><b>No major outage and the collector is healthy</b><p>Fewer than 25% of customers are out in each district, WAPA's map is updating and the latest polls succeeded.</p></div></div>`);
+  if (stale) setInterval(() => { const e = document.getElementById('offFor'); if (e) e.textContent = offlineFor(); const e2 = document.getElementById('offFor2'); if (e2) e2.textContent = offlineFor(); }, 60e3);
 
   /* ---------- Right now ---------- */
-  const any = S.current[0] || {};
+  const asOf = stale ? `as of ${when(frozenAst)}` : '';
   const distKpi = (k) => { const c = cur[k]; if (!c) return ['', '–', ''];
-    return [`${DIST[k]} now`, `${nf(c.customers_out)}<small>out</small><span class="lvl ${c.is_stale ? 'stale' : c.level.replace('-', '')}">${c.is_stale ? 'Map stale' : LEVEL[c.level] || c.level}</span>`,
-      `${nf(c.pct_of_reference, 1)}% of ${nf(c.reference_customers)} customers`, Math.min(100, c.pct_of_reference), c.pct_of_reference >= 25]; };
+    return [stale ? `${DIST[k]}, last known` : `${DIST[k]} now`,
+      `${nf(c.customers_out)}<small>out</small><span class="lvl ${stale ? 'stale' : c.level.replace('-', '')}">${stale ? day(frozenAst) : LEVEL[c.level] || c.level}</span>`,
+      `${nf(c.pct_of_reference, 1)}% of ${nf(c.reference_customers)} customers${stale ? ` · ${asOf}, when WAPA's map stopped` : ''}`, Math.min(100, c.pct_of_reference), c.pct_of_reference >= 25]; };
   const lagMin = any.feed_lag_min;
   const k = [distKpi('STTJ'), distKpi('STX'),
-    ['Territory', `${nf(any.out_territory)}<small>out</small>`, `WAPA's own total · ${nf(any.records_on_map)} outages listed · WAPA serves ${nf(any.customers_served)} customers`],
-    ['WAPA\'s map', lagMin == null ? '–' : `${nf(lagMin, lagMin < 10 ? 1 : 0)}<small>min old</small>`,
-      `${any.is_stale ? 'Not updating - WAPA\'s map may be down' : 'Updating normally'} · ${nf(m.live_polls)} polls by this pipeline since ${day(m.live_start_ast)}`]];
+    [stale ? 'Territory, last known' : 'Territory', `${nf(any.out_territory)}<small>out</small>${stale ? `<span class="lvl stale">${day(frozenAst)}</span>` : ''}`,
+      `WAPA's own total${stale ? `, ${asOf}` : ''} · ${nf(any.records_on_map)} outages listed · WAPA serves ${nf(any.customers_served)} customers`],
+    stale ? ['WAPA\'s map', `<span id="offFor2">${offlineFor()}</span><small>offline</small>`,
+      `Frozen since ${when(frozenAst)} AST · still checked every 5 minutes · ${nf(m.live_polls)} polls by this pipeline since ${day(m.live_start_ast)}`]
+    : ['WAPA\'s map', lagMin == null ? '–' : `${nf(lagMin, lagMin < 10 ? 1 : 0)}<small>min old</small>`,
+      `Updating normally · ${nf(m.live_polls)} polls by this pipeline since ${day(m.live_start_ast)}`]];
   document.getElementById('kpis').innerHTML = k.map(([l, v, note, bar, hot]) =>
     `<div class="kpi"><p class="l">${l}</p><p class="v">${v}</p>${bar != null ? `<div class="bar2"><i class="${hot ? 'hot' : ''}" style="width:${Math.max(1, bar).toFixed(0)}%"></i></div>` : ''}<p class="note">${note}</p></div>`).join('');
+
+  /* ---------- Latest from WAPA (press releases + newest rotation schedule) ---------- */
+  const W = S.wapa || {};
+  if ((W.news && W.news.length) || W.schedule) {
+    const box = document.getElementById('wapaLatest');
+    const dshort = (d) => d ? `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}` : '';
+    const sc = W.schedule;
+    box.innerHTML = `<header class="card-h"><p class="eyebrow">${stale ? 'While the map is down' : 'From the utility'}</p><h2>Latest from WAPA</h2>
+      <p>WAPA's newest press releases and its newest rotation schedule, checked every 15 minutes${W.news_checked_utc ? ` (last ${when(toAst(new Date(W.news_checked_utc + 'Z')))} AST)` : ''}</p></header>
+      <div class="wapa-grid"><ol class="news">${(W.news || []).map((n, i) => `<li${i >= 3 ? ' class="minor"' : ''}><span class="nd">${dshort(n.date)}</span><div>
+        <a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a>${n.subhead ? `<p class="sh">${esc(n.subhead)}</p>` : ''}${n.excerpt ? `<p>${esc(n.excerpt)}</p>` : ''}</div></li>`).join('')}</ol>
+      ${sc ? `<aside class="sched-file"><p class="l">Rotation schedule</p><p class="v">${sc.districts === 'STX' ? 'St. Croix' : 'St. Thomas–St. John'}</p>
+        <p>WAPA last changed its schedule file ${when(toAst(new Date(sc.first_seen_utc + 'Z')))} AST; this pipeline still found the same file at ${when(toAst(new Date(sc.last_seen_utc + 'Z')))} AST. WAPA replaces the file at the same address whenever it changes, so a newer press release can supersede it.</p>
+        <p class="links"><a href="${esc(sc.wapa_url)}" target="_blank" rel="noopener">Current file on WAPA's site</a><a href="${esc(sc.copy_url)}" target="_blank" rel="noopener">Our saved copy</a></p></aside>` : ''}</div>
+      <p class="fine-inline">Headlines and opening lines are WAPA's own words from its <a class="src" href="${esc(W.news_source || 'https://www.viwapa.vi/news-information/press-releases')}" target="_blank" rel="noopener">press releases</a>; follow a headline for the full release. For alerts by text, sign up at <a class="src" href="https://www.viwapa.vi/" target="_blank" rel="noopener">viwapa.vi</a>.</p>`;
+    box.hidden = false;
+  }
 
   /* ---------- Headline finding ---------- */
   const a = tot.STTJ, b = tot.STX, days = Math.round(a.covered_hours / 24);
@@ -191,9 +226,11 @@
   document.getElementById('causes').innerHTML = given.map((c) => `<li><span class="nm">${esc(c.cause)}</span><span class="val">${nf(c.records)}</span><span class="meter"><i style="width:${(100 * c.records / maxC).toFixed(1)}%"></i></span></li>`).join('');
 
   /* ---------- Now on the map ---------- */
+  if (stale) { document.getElementById('nowH').textContent = `Last listed on WAPA's map, ${day(frozenAst)}`;
+    document.getElementById('nowP').textContent = `Largest outages on the map when it stopped updating at ${when(frozenAst)} AST; "On the map" is how long each had been listed by then`; }
   document.querySelector('#tNow tbody').innerHTML = S.on_map.length ? S.on_map.map((r) => `<tr>
     <td>${esc(r.subdivision)}<small>${esc(r.island || DIST[r.district] || '')}</small></td>
-    <td class="n">${nf(r.max_customers_out)}</td><td class="n">${dur(r.hours_on_map)}</td><td>${esc(r.cause || 'Not given')}</td></tr>`).join('')
+    <td class="n">${nf(r.max_customers_out)}</td><td class="n">${dur(stale && r.wapa_start_ast ? Math.max(0, (new Date(frozenAst + 'Z') - new Date(r.wapa_start_ast + 'Z')) / 3600e3) : r.hours_on_map)}</td><td>${esc(r.cause || 'Not given')}</td></tr>`).join('')
     : '<tr><td colspan="4">No outages on the map right now.</td></tr>';
 
   /* ---------- Completeness ---------- */

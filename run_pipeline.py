@@ -20,6 +20,7 @@ STEPS = [
     (1, "Archive (VI Update's record, from Zenodo)", [PY, "pipeline/step1_archive.py"], False),
     (2, "Poll WAPA's outage map", [PY, "pipeline/step2_poll.py"], True),
     ("2b", "Save WAPA's rotation schedule", [PY, "pipeline/step2b_schedule.py"], True),
+    ("2c", "Save WAPA's latest press releases", [PY, "pipeline/step2c_news.py"], True),
     (3, "Load DuckDB", [PY, "pipeline/step3_load.py"], False),
     (4, "dbt build (models + tests)", ["dbt", "build", "--profiles-dir", "."], False),
     (5, "Export dashboard data", [PY, "pipeline/step5_export.py"], False),
@@ -35,7 +36,7 @@ def main():
         print("TEST_FAILURE is set - failing on purpose to test the failure alert.")
         sys.exit(1)
     for n, label, cmd, tolerant in STEPS:
-        if int(str(n).rstrip("b")) < args.start:
+        if int(str(n).rstrip("bc")) < args.start:
             continue
         print(f"\n=== Step {n}: {label} ===", flush=True)
         cwd = ROOT / "dbt" if cmd[0] == "dbt" else ROOT  # dbt finds DuckDB relative to dbt/
